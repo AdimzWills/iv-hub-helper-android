@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">IV Hub Helper</string>
+    <string name="accessibility_label">IV Hub Helper Screen Reader</string>
+    <string name="accessibility_desc">Read-only offline scanner that detects visible England Instant Virtuals team codes (e.g. CRY vs NFO) and displays preloaded Hub scores in the floating overlay. Uses zero internet data.</string>
+</resources>
