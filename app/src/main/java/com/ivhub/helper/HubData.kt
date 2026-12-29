@@ -43,6 +43,32 @@ object HubData {
         "ARS", "AST", "BOU", "BRE", "BHA", "CHE", "COV", "CRY", "EVE", "FUL",
         "HUL", "IPS", "LEE", "LIV", "MCI", "MUN", "NEW", "NFO", "TOT", "SUN"
     )
+
+    // Maps common aliases & full/short names (used in Instant Virtuals, Scheduled vFootball, and real PL)
+    // to our canonical 3-letter Hub codes.
+    private val NAME_TO_CODE = mapOf(
+        "ars" to "ARS", "arsenal" to "ARS",
+        "ast" to "AST", "avl" to "AST", "aston villa" to "AST", "villa" to "AST",
+        "bou" to "BOU", "bournemouth" to "BOU", "afc bournemouth" to "BOU",
+        "bre" to "BRE", "brentford" to "BRE",
+        "bha" to "BHA", "brighton" to "BHA", "brighton & hove albion" to "BHA",
+        "che" to "CHE", "chelsea" to "CHE",
+        "cov" to "COV", "coventry" to "COV", "coventry city" to "COV",
+        "cry" to "CRY", "crystal palace" to "CRY", "palace" to "CRY",
+        "eve" to "EVE", "everton" to "EVE",
+        "ful" to "FUL", "fulham" to "FUL",
+        "hul" to "HUL", "hull" to "HUL", "hull city" to "HUL",
+        "ips" to "IPS", "ipswich" to "IPS", "ipswich town" to "IPS",
+        "lee" to "LEE", "leeds" to "LEE", "leeds united" to "LEE",
+        "liv" to "LIV", "liverpool" to "LIV",
+        "mci" to "MCI", "man city" to "MCI", "manchester city" to "MCI",
+        "mun" to "MUN", "man utd" to "MUN", "man united" to "MUN", "manchester united" to "MUN",
+        "new" to "NEW", "newcastle" to "NEW", "newcastle united" to "NEW",
+        "nfo" to "NFO", "not" to "NFO", "nott'm forest" to "NFO", "nottm forest" to "NFO", "nottingham forest" to "NFO",
+        "tot" to "TOT", "spurs" to "TOT", "tottenham" to "TOT", "tottenham hotspur" to "TOT",
+        "sun" to "SUN", "sunderland" to "SUN"
+    )
+
     val CORE4 = setOf("1:0", "0:1", "1:1", "0:0")
     val HOT_TEAMS = setOf("BHA", "NEW", "CHE", "CRY")
 
@@ -51,6 +77,15 @@ object HubData {
         "B" to listOf("1:1", "0:0", "1:0", "1:1", "1:1", "1:0", "0:0", "0:1", "0:0", "0:1"),
         "C" to listOf("0:1", "1:0", "0:1", "0:0", "1:0", "0:1", "1:1", "0:0", "1:1", "1:0")
     )
+
+    fun resolveTeamCode(raw: String): String? {
+        val cleaned = raw.trim().lowercase().replace(Regex("""[^a-z0-9&' ]+"""), "").replace(Regex("""\s+"""), " ").trim()
+        if (cleaned.isEmpty()) return null
+        NAME_TO_CODE[cleaned]?.let { return it }
+        val upper = cleaned.uppercase()
+        if (PL_CODES.contains(upper)) return upper
+        return null
+    }
 
     @Volatile
     private var cache: Map<String, HubEntry>? = null

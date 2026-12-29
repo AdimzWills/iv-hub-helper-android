@@ -59,6 +59,7 @@ class OverlayService : Service() {
 
     private var currentFixtures: List<FixturePair> = emptyList()
     private var currentFlex = FlexiInfo()
+    private var lastDebugInfo: String = "A11y checking..."
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -147,7 +148,23 @@ class OverlayService : Service() {
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        minBtn = TextView(this).apply {
+        val rescanBtn = TextView(this).apply {
+            text = "↻"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = roundedBg(Color.parseColor("#334155"), 6)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(4) }
+            setOnClickListener {
+                FixtureAccessibilityService.requestRescan()
+                render()
+            }
+        }
+        val minBtnLocal = TextView(this).apply {
             text = if (minimized) "+" else "−"
             setTextColor(Color.parseColor("#E2E8F0"))
             textSize = 13f
@@ -176,7 +193,9 @@ class OverlayService : Service() {
             ).apply { leftMargin = dp(4) }
             setOnClickListener { stopSelf() }
         }
+        minBtn = minBtnLocal
         header.addView(title)
+        header.addView(rescanBtn)
         header.addView(minBtn)
         header.addView(closeBtn)
         attachDrag(header)
@@ -405,8 +424,13 @@ class OverlayService : Service() {
         val doubleKeys = topDouble.map { it.pair.key }.toSet()
 
         if (currentFixtures.isEmpty()) {
+            val a11yStatus = if (FixtureAccessibilityService.isRunning) {
+                lastDebugInfo
+            } else {
+                "A11y OFF — Enable in Settings → Accessibility"
+            }
             tableContainer.addView(TextView(this).apply {
-                text = "Waiting for England fixtures…\nOpen SportyBet Instant Virtuals."
+                text = "Waiting for England fixtures (Instant or Scheduled)…\n$a11yStatus"
                 setTextColor(Color.parseColor("#94A3B8"))
                 textSize = 10.5f
                 gravity = Gravity.CENTER
@@ -552,9 +576,10 @@ class OverlayService : Service() {
         @Volatile
         private var instance: OverlayService? = null
 
-        fun onScreenData(fixtures: List<FixturePair>, flexInfo: FlexiInfo) {
+        fun onScreenData(fixtures: List<FixturePair>, flexInfo: FlexiInfo, debugInfo: String = "") {
             val svc = instance ?: return
             svc.mainHandler.post {
+                if (debugInfo.isNotEmpty()) svc.lastDebugInfo = debugInfo
                 if (fixtures.isNotEmpty()) svc.currentFixtures = fixtures
                 if (flexInfo.flexOdd != null || flexInfo.slipCount > 0) svc.currentFlex = flexInfo
                 svc.render()
