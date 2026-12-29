@@ -31,6 +31,7 @@ class OverlayService : Service() {
     private lateinit var params: WindowManager.LayoutParams
     private lateinit var rootCard: LinearLayout
     private lateinit var bodyContainer: LinearLayout
+    private lateinit var headerTitle: TextView
     private lateinit var minBtn: TextView
     private lateinit var modeButtons: MutableMap<String, TextView>
     private lateinit var riskText: TextView
@@ -59,6 +60,7 @@ class OverlayService : Service() {
 
     private var currentFixtures: List<FixturePair> = emptyList()
     private var currentFlex = FlexiInfo()
+    private var currentRoundLabel: String = ""
     private var lastDebugInfo: String = "A11y checking..."
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -141,10 +143,10 @@ class OverlayService : Service() {
             setPadding(dp(10), dp(7), dp(8), dp(7))
             background = roundedBg(Color.parseColor("#F21E293B"), 12)
         }
-        val title = TextView(this).apply {
+        headerTitle = TextView(this).apply {
             text = "IV Hub Helper"
             setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -194,7 +196,7 @@ class OverlayService : Service() {
             setOnClickListener { stopSelf() }
         }
         minBtn = minBtnLocal
-        header.addView(title)
+        header.addView(headerTitle)
         header.addView(rescanBtn)
         header.addView(minBtn)
         header.addView(closeBtn)
@@ -403,6 +405,11 @@ class OverlayService : Service() {
     }
 
     private fun render() {
+        headerTitle.text = if (currentRoundLabel.isNotEmpty() && currentRoundLabel != "Instant") {
+            "IV Hub · $currentRoundLabel"
+        } else {
+            "IV Hub Helper"
+        }
         modeButtons.forEach { (k, btn) ->
             val active = (k == mode)
             btn.background = roundedBg(
@@ -576,10 +583,16 @@ class OverlayService : Service() {
         @Volatile
         private var instance: OverlayService? = null
 
-        fun onScreenData(fixtures: List<FixturePair>, flexInfo: FlexiInfo, debugInfo: String = "") {
+        fun onScreenData(
+            fixtures: List<FixturePair>,
+            flexInfo: FlexiInfo,
+            debugInfo: String = "",
+            roundLabel: String = ""
+        ) {
             val svc = instance ?: return
             svc.mainHandler.post {
                 if (debugInfo.isNotEmpty()) svc.lastDebugInfo = debugInfo
+                if (roundLabel.isNotEmpty()) svc.currentRoundLabel = roundLabel
                 if (fixtures.isNotEmpty()) svc.currentFixtures = fixtures
                 if (flexInfo.flexOdd != null || flexInfo.slipCount > 0) svc.currentFlex = flexInfo
                 svc.render()

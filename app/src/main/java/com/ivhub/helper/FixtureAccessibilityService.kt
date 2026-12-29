@@ -14,6 +14,11 @@ class FixtureAccessibilityService : AccessibilityService() {
     private val scoreRegex = Regex("""\b([0-5]:[0-5])\b""")
     private val oddRegex = Regex("""@?\s*(\d{1,3}\.\d{2})\b""")
 
+    // Round header detectors for SportyBet Scheduled Virtual Football (e.g. "Matchday 33 in 2:20")
+    private val matchdayFullRegex = Regex("""\b(?:Matchday|MD|Round)\s*(\d+)\b(?:.*?(\bin\s+\d{1,2}:\d{2}\b))?""", RegexOption.IGNORE_CASE)
+    private val countdownRegex = Regex("""\bin\s+(\d{1,2}:\d{2})\b""", RegexOption.IGNORE_CASE)
+    private val liveOrEndedRegex = Regex("""\b(?:LIVE|IN-PLAY|IN PLAY|ENDED|FINISHED|RESULTS?|FT)\b""", RegexOption.IGNORE_CASE)
+
     private val handler = Handler(Looper.getMainLooper())
     private var lastSignature = ""
     private var lastScanMs = 0L
@@ -38,8 +43,66 @@ class FixtureAccessibilityService : AccessibilityService() {
         scanNow(force = false)
     }
 
+    /**
+     * If Scheduled Virtuals round headers ("Matchday 33 in 2:20") are present on screen,
+     * slice strictly to the FIRST UPCOMING round (skipping Live/Finished rounds at the top
+     * and stopping before the next Matchday header below).
+     * If no Matchday headers exist (e.g. Instant Virtuals), return all texts unchanged.
+     */
+    private fun sliceToCurrentUpcomingRound(texts: List<String>): Pair<List<String>, String> {
+        data class Header(val idx: Int, val label: String, val isUpcoming: Boolean)
+
+        val headers = mutableListOf<Header>()
+        for (i in texts.indices) {
+            val line = texts[i]
+            val m = matchdayFullRegex.find(line) ?: continue
+            val mdNum = m.groupValues[1]
+            var cdText = m.groupValues[2].trim()
+
+            // Look ahead 1-2 nodes in case "in 2:20" sits on the adjacent text node
+            val nearby = buildString {
+                append(line)
+                if (i + 1 < texts.size) append(" ").append(texts[i + 1])
+                if (i + 2 < texts.size) append(" ").append(texts[i + 2])
+            }
+            if (cdText.isEmpty()) {
+                countdownRegex.find(nearby)?.let { cdText = "in ${it.groupValues[1]}" }
+            }
+
+            val hasLiveOrEnded = liveOrEndedRegex.containsMatchIn(nearby) && cdText.isEmpty()
+            val isUpcoming = cdText.isNotEmpty() || !hasLiveOrEnded
+            val label = if (cdText.isNotEmpty()) "MD $mdNum ($cdText)" else "MD $mdNum"
+            headers.add(Header(i, label, isUpcoming))
+        }
+
+        if (headers.isEmpty()) {
+            return texts to "Instant"
+        }
+
+        // Pick the FIRST upcoming header (skip Live/Ended at the top)
+        val firstUpcomingPos = headers.indexOfFirst { it.isUpcoming }
+        if (firstUpcomingPos == -1) {
+            // Only live/ended headers visible — wait until next round is on screen
+            return emptyList<String>() to "Live/Ended only"
+        }
+
+        val startHeader = headers[firstUpcomingPos]
+        val endIdx = if (firstUpcomingPos + 1 < headers.size) {
+            headers[firstUpcomingPos + 1].idx
+        } else {
+            texts.size
+        }
+
+        val sliced = if (startHeader.idx < endIdx) {
+            texts.subList(startHeader.idx, endIdx)
+        } else {
+            emptyList()
+        }
+        return sliced to startHeader.label
+    }
+
     fun scanNow(force: Boolean = false) {
-        val texts = mutableListOf<String>()
+        val allTexts = mutableListOf<String>()
         var lastPkg = ""
 
         val activeWindows = try { windows } catch (_: Exception) { null }
@@ -49,7 +112,7 @@ class FixtureAccessibilityService : AccessibilityService() {
                 val wPkg = root.packageName?.toString() ?: ""
                 if (wPkg == packageName) continue
                 if (lastPkg.isEmpty() && wPkg.isNotEmpty()) lastPkg = wPkg
-                collectTexts(root, texts, 0)
+                collectTexts(root, allTexts, 0)
             }
         } else {
             val root = try { rootInActiveWindow } catch (_: Exception) { null }
@@ -57,12 +120,16 @@ class FixtureAccessibilityService : AccessibilityService() {
                 val wPkg = root.packageName?.toString() ?: ""
                 if (wPkg != packageName) {
                     lastPkg = wPkg
-                    collectTexts(root, texts, 0)
+                    collectTexts(root, allTexts, 0)
                 }
             }
         }
 
-        val joined = texts.joinToString("\n")
+        // Slice strictly to the current upcoming round if Matchday headers exist
+        val (roundTexts, roundLabel) = sliceToCurrentUpcomingRound(allTexts)
+        val joined = roundTexts.joinToString("\n")
+        val fullJoined = allTexts.joinToString("\n")
+
         val found = mutableListOf<FixturePair>()
         val seenPairs = mutableSetOf<String>()
 
@@ -77,7 +144,7 @@ class FixtureAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Strategy 1: Explicit "HOME vs AWAY" / "HOME - AWAY" (supports full names & 3-letter codes)
+        // Strategy 1: Explicit "HOME vs AWAY" / "HOME - AWAY"
         for (m in pairRegex.findAll(joined)) {
             addPair(m.groupValues[1], m.groupValues[2])
         }
@@ -92,8 +159,8 @@ class FixtureAccessibilityService : AccessibilityService() {
         // Strategy 3: Split adjacent text nodes (e.g. ["CRY", "vs", "NFO"] or ["Arsenal", "Chelsea"])
         if (found.isEmpty()) {
             val teamTokens = mutableListOf<Pair<Int, String>>()
-            for (i in texts.indices) {
-                val code = HubData.resolveTeamCode(texts[i])
+            for (i in roundTexts.indices) {
+                val code = HubData.resolveTeamCode(roundTexts[i])
                 if (code != null) {
                     teamTokens.add(i to code)
                 }
@@ -102,7 +169,6 @@ class FixtureAccessibilityService : AccessibilityService() {
             while (j + 1 < teamTokens.size && found.size < 10) {
                 val (idx1, c1) = teamTokens[j]
                 val (idx2, c2) = teamTokens[j + 1]
-                // Only pair tokens that appear close together in DOM order (<= 4 nodes apart)
                 if (idx2 - idx1 <= 4 && c1 != c2) {
                     addPair(c1, c2)
                     j += 2
@@ -112,15 +178,14 @@ class FixtureAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Detect Flexi Total Odds if visible
-        val totOdd = totalOddsRegex.find(joined)?.groupValues?.get(1)?.toDoubleOrNull()
+        // Read Flexi Total Odds & betslip counts across the whole screen (betslip sits outside the round list)
+        val totOdd = totalOddsRegex.find(fullJoined)?.groupValues?.get(1)?.toDoubleOrNull()
             ?.takeIf { it in 1.01..50.0 }
 
-        // Detect active betslip score/bomb counts
         var slipCount = 0
         var slipCore4 = 0
         var bombCount = 0
-        for (line in texts) {
+        for (line in allTexts) {
             val sm = scoreRegex.find(line) ?: continue
             val om = oddRegex.find(line) ?: continue
             val oddVal = om.groupValues[1].toDoubleOrNull() ?: continue
@@ -139,13 +204,13 @@ class FixtureAccessibilityService : AccessibilityService() {
         )
 
         val pkgShort = lastPkg.substringAfterLast('.').ifEmpty { "none" }
-        val debugInfo = "A11y ON · ${texts.size} nodes · $pkgShort · ${found.size} pairs"
+        val debugInfo = "A11y ON · ${allTexts.size} nodes · $pkgShort · $roundLabel · ${found.size} pairs"
 
-        val sig = "${found.joinToString(",") { it.key }}|$totOdd|$bombCount|$slipCount|$slipCore4|$debugInfo"
+        val sig = "${found.joinToString(",") { it.key }}|$totOdd|$bombCount|$slipCount|$slipCore4|$roundLabel|${allTexts.size}"
         if (!force && sig == lastSignature) return
         lastSignature = sig
 
-        OverlayService.onScreenData(found, flexInfo, debugInfo)
+        OverlayService.onScreenData(found, flexInfo, debugInfo, roundLabel)
     }
 
     private fun collectTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
