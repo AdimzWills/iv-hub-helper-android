@@ -79,12 +79,78 @@ object HubData {
     )
 
     fun resolveTeamCode(raw: String): String? {
-        val cleaned = raw.trim().lowercase().replace(Regex("""[^a-z0-9&' ]+"""), "").replace(Regex("""\s+"""), " ").trim()
+        val cleaned = raw.trim().lowercase().replace(Regex("""[^a-z0-9&' ]+"""), " ").replace(Regex("""\s+"""), " ").trim()
         if (cleaned.isEmpty()) return null
         NAME_TO_CODE[cleaned]?.let { return it }
         val upper = cleaned.uppercase()
         if (PL_CODES.contains(upper)) return upper
         return null
+    }
+
+    // Extra 3-letter aliases commonly used in SportyBet virtuals (e.g. MNC, MNU, NTF, BRI, etc.)
+    private val EXTRA_CODES = mapOf(
+        "MNC" to "MCI", "MANC" to "MCI", "MCF" to "MCI",
+        "MNU" to "MUN", "MANU" to "MUN", "MUFC" to "MUN",
+        "NTF" to "NFO", "NOT" to "NFO", "NOTT" to "NFO",
+        "AVL" to "AST", "ASV" to "AST",
+        "BHA" to "BHA", "BRI" to "BHA", "BRH" to "BHA",
+        "BRF" to "BRE", "BRD" to "BRE",
+        "BRM" to "BOU", "BOR" to "BOU", "BMO" to "BOU",
+        "CRY" to "CRY", "CPFC" to "CRY", "PAL" to "CRY",
+        "HUL" to "HUL", "HC" to "HUL",
+        "NEW" to "NEW", "NCL" to "NEW", "NUFC" to "NEW",
+        "SUN" to "SUN", "SND" to "SUN",
+        "TOT" to "TOT", "THS" to "TOT", "SPU" to "TOT",
+        "ARS" to "ARS", "CHE" to "CHE", "COV" to "COV", "EVE" to "EVE",
+        "FUL" to "FUL", "IPS" to "IPS", "LEE" to "LEE", "LIV" to "LIV"
+    )
+
+    private val FULL_NAMES_SORTED: List<Pair<String, String>> by lazy {
+        NAME_TO_CODE.entries
+            .filter { it.key.length >= 4 }
+            .sortedByDescending { it.key.length }
+            .map { it.key to it.value }
+    }
+
+    /**
+     * Extracts all recognizable PL team codes appearing inside a single line of text,
+     * even when prefixed/suffixed by timestamps, odds, scores, or ratings.
+     */
+    fun findTeamCodesInLine(raw: String): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        // Fast exact match
+        resolveTeamCode(trimmed)?.let { return listOf(it) }
+
+        val out = mutableListOf<String>()
+        val low = trimmed.lowercase()
+
+        // 1. Check multi-word / full team names (longest first)
+        var masked = low
+        for ((name, code) in FULL_NAMES_SORTED) {
+            val idx = masked.indexOf(name)
+            if (idx >= 0) {
+                val beforeOk = (idx == 0 || !masked[idx - 1].isLetterOrDigit())
+                val endIdx = idx + name.length
+                val afterOk = (endIdx == masked.length || !masked[endIdx].isLetterOrDigit())
+                if (beforeOk && afterOk) {
+                    out.add(code)
+                    masked = masked.substring(0, idx) + " ".repeat(name.length) + masked.substring(endIdx)
+                }
+            }
+        }
+
+        // 2. Check standalone uppercase 3-4 letter codes (e.g. "ARS", "MNC", "CRYvsNFO")
+        if (out.isEmpty()) {
+            val codeSplit = trimmed.replace(Regex("""(?i)vs\.?"""), " ")
+            for (tok in Regex("""\b[A-Z]{2,4}\b""").findAll(codeSplit)) {
+                val u = tok.value
+                val mapped = EXTRA_CODES[u] ?: if (PL_CODES.contains(u)) u else null
+                if (mapped != null) out.add(mapped)
+            }
+        }
+        return out
     }
 
     @Volatile
